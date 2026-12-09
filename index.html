@@ -1,19 +1,95 @@
-<!doctype html>
-<html>
-	<head>
-		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width" />
-		<title>My static Space</title>
-		<link rel="stylesheet" href="style.css" />
-	</head>
-	<body>
-		<div class="card">
-			<h1>Welcome to your static Space!</h1>
-			<p>You can modify this app directly by editing <i>index.html</i> in the Files and versions tab.</p>
-			<p>
-				Also don't forget to check the
-				<a href="https://huggingface.co/docs/hub/spaces" target="_blank">Spaces documentation</a>.
-			</p>
-		</div>
-	</body>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SZL commander-bridge</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #0b0e14; color: #d7e0d7; font-family: "SF Mono", "Cascadia Code", Consolas, monospace; min-height: 100vh; padding: 32px 16px; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #7fbf7f; margin-bottom: 4px; }
+  .sub { font-size: 12px; color: #5a665a; margin-bottom: 28px; }
+  .badge { display: inline-block; padding: 4px 14px; border-radius: 4px; font-size: 13px; font-weight: bold; letter-spacing: 1px; margin-bottom: 24px; }
+  .LIVE, .OK { background: #0e2f14; color: #6fdc6d; border: 1px solid #2c6e2c; }
+  .DEGRADED { background: #33240a; color: #e6b84c; border: 1px solid #8a6a1e; }
+  .OFFLINE, .STALE { background: #33100f; color: #ef6f6b; border: 1px solid #8a2e2b; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .cell { background: #10151d; border: 1px solid #1e2631; border-radius: 6px; padding: 14px 16px; }
+  .k { font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: #5a665a; margin-bottom: 6px; }
+  .v { font-size: 15px; color: #d7e0d7; word-break: break-all; }
+  .note { margin-top: 28px; font-size: 11px; color: #5a665a; line-height: 1.7; }
+  a { color: #7fbf7f; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SZL commander-bridge</h1>
+  <div class="sub">desktop commander rail telemetry, fleet device BETTERWITHAGE (0db48ea2), remote mode</div>
+  <span id="badge" class="badge OFFLINE">OFFLINE</span>
+  <div id="grid" class="grid">
+    <div class="cell"><div class="k">commander version</div><div class="v" id="v_version">n/a</div></div>
+    <div class="cell"><div class="k">uptime</div><div class="v" id="v_uptime">n/a</div></div>
+    <div class="cell"><div class="k">bridge processes</div><div class="v" id="v_procs">n/a</div></div>
+    <div class="cell"><div class="k">main pid</div><div class="v" id="v_pid">n/a</div></div>
+    <div class="cell"><div class="k">heartbeat age</div><div class="v" id="v_age">n/a</div></div>
+    <div class="cell"><div class="k">rail ops test</div><div class="v" id="v_ops">n/a</div></div>
+    <div class="cell"><div class="k">relay</div><div class="v" id="v_relay">n/a</div></div>
+    <div class="cell"><div class="k">rail device id</div><div class="v" id="v_devid">n/a</div></div>
+  </div>
+  <div class="note">
+    Data source: public telemetry dataset
+    <a href="https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge" target="_blank" rel="noopener">SZLHOLDINGS/commander-bridge</a>.
+    A scheduled task on the device pushes a sanitized heartbeat every 15 minutes (status LIVE or DEGRADED).
+    If the heartbeat cannot be fetched, is older than 25 minutes, or reports DEGRADED, this page shows the failure state honestly.
+    No secrets, no command lines, no file paths are published by this bridge.
+  </div>
+</div>
+<script>
+(function () {
+  var URL = 'https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge/resolve/main/heartbeat.json';
+  function set(id, val) { var el = document.getElementById(id); if (el) el.textContent = val; }
+  function fmtAge(s) {
+    if (s < 90) return s + ' s';
+    if (s < 5400) return Math.round(s / 60) + ' min';
+    return (s / 3600).toFixed(1) + ' h';
+  }
+  function badge(cls, label) {
+    var b = document.getElementById('badge');
+    b.className = 'badge ' + cls;
+    b.textContent = label;
+  }
+  function render(beat) {
+    var c = beat.commander || {};
+    var ops = beat.rail_ops_test || {};
+    set('v_version', c.version || 'n/a');
+    set('v_uptime', c.uptime_s ? fmtAge(c.uptime_s) : 'n/a');
+    set('v_procs', c.proc_count != null ? c.proc_count : 'n/a');
+    set('v_pid', c.main_pid || 'n/a');
+    set('v_relay', beat.relay || 'n/a');
+    set('v_devid', beat.rail_device_id || 'n/a');
+    set('v_ops', ops.verdict || 'n/a');
+    var age = null;
+    if (beat.utc) {
+      var t = Date.parse(beat.utc.endsWith('Z') ? beat.utc : beat.utc + 'Z');
+      if (!isNaN(t)) age = Math.max(0, Math.round((Date.now() - t) / 1000));
+    }
+    set('v_age', age != null ? fmtAge(age) + ' ago' : 'n/a');
+    if (age == null || age > 1500) { badge('STALE', 'STALE'); return; }
+    if (beat.status === 'LIVE') badge('LIVE', 'LIVE');
+    else if (beat.status === 'DEGRADED') badge('DEGRADED', 'DEGRADED');
+    else badge('OFFLINE', 'OFFLINE');
+  }
+  function tick() {
+    fetch(URL + '?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(render)
+      .catch(function () { badge('OFFLINE', 'OFFLINE'); set('v_age', 'unreachable'); });
+  }
+  tick();
+  setInterval(tick, 60000);
+})();
+</script>
+</body>
 </html>
