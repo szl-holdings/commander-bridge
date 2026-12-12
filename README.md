@@ -35,3 +35,6 @@ The heartbeat publishes only: schema version, UTC timestamp, commander version, 
 ## Ops provenance
 
 The rail was verified through the bridge on 2026-12-09: write + read + exec (SHA256 hash) + delete roundtrip, all green, exit 0. Ledger: LAP108H.
+
+---
+Governance: SZLHOLDINGS estate asset, provenance-governed (measured truth doctrine).
