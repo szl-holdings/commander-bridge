@@ -18,7 +18,7 @@ The published heartbeat is limited to schema version, UTC timestamp, commander v
 
 ## What this Space shows
 
-Live health of the estate Desktop Commander rail, running on fleet device BETTERWITHAGE in remote mode through the official relay (mcp.desktopcommander.app). The commander version is not pinned in this card; it is measured from the running installation on every heartbeat (0.3.6 as of 2026-12-16). The dashboard fetches a sanitized heartbeat from the public dataset [SZLHOLDINGS/commander-bridge](https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge) every 60 seconds and displays version, uptime, process count, main pid, heartbeat age, and the rail ops test verdict.
+Live health of the estate Desktop Commander rail, running on fleet device BETTERWITHAGE in remote mode through the official relay (mcp.desktopcommander.app). The commander version is not pinned in this card; it is measured from the running installation on every heartbeat (0.3.9 alpha as of 2026-12-22; 0.3.6 as of 2026-12-16). The dashboard fetches a sanitized heartbeat from the public dataset [SZLHOLDINGS/commander-bridge](https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge) every 60 seconds and displays version, uptime, process count, main pid, heartbeat age, and the rail ops test verdict.
 
 ## Architecture
 
@@ -38,7 +38,7 @@ The heartbeat publishes only: schema version, UTC timestamp, commander version, 
 
 ## Ops provenance
 
-The relay path was verified end-to-end on 2026-12-09: write + read + exec (SHA256 hash) + delete roundtrip, all green, exit 0. Ledger: LAP108H. Heartbeat field semantics were corrected on 2026-12-13: process counting previously included transient shells that merely mentioned the install path, the version was read from an unrelated cached install, and the rail ops verdict was a fixed 2026-12-09 literal; each is now measured per run. Re-verified seat-side on 2026-12-16 through the dc_e8b5 relay: device betterwithage online (app 0.3.6), get_config OK (win32, node 24.19.0, python 3.12.10), directory read OK, exec OK (exit 0), heartbeat LIVE with rail ops test GREEN.
+The relay path was verified end-to-end on 2026-12-09: write + read + exec (SHA256 hash) + delete roundtrip, all green, exit 0. Ledger: LAP108H. Heartbeat field semantics were corrected on 2026-12-13: process counting previously included transient shells that merely mentioned the install path, the version was read from an unrelated cached install, and the rail ops verdict was a fixed 2026-12-09 literal; each is now measured per run. Re-verified seat-side on 2026-12-16 through the dc_e8b5 relay: device betterwithage online (app 0.3.6), get_config OK (win32, node 24.19.0, python 3.12.10), directory read OK, exec OK (exit 0), heartbeat LIVE with rail ops test GREEN. Re-verified seat-side on 2026-12-22 via the dc_e8b5 relay: device betterwithage online (app 0.3.9, alpha track; latest stable release v0.3.7), exec OK (exit 0), heartbeat LIVE / rail ops GREEN at 2026-12-22T02:28:56Z.
 
 ## Source
 
