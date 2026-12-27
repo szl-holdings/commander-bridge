@@ -1,4 +1,4 @@
-import subprocess, json, re, time, urllib.request, urllib.error, datetime, hashlib, os, sys, tempfile
+import subprocess, json, re, time, urllib.request, urllib.error, datetime, hashlib, os, sys, tempfile, math
 
 LOG = 'C:/SZL/commander-bridge/heartbeat.log'
 TOKF = 'C:/SZL/secrets/.ht'
@@ -156,31 +156,44 @@ def push(tok, content, attempts=3):
 
 def build_heartbeat(procs, ops, *, now=None):
     """Public v2 is an allowlist, not a projection of process details."""
-    parents, children = set(), set()
-    uptimes = []
+    parents, children, own_pids = [], [], set()
     now = time.time() if now is None else now
-    for p in procs:
-        cl = str(p.get('CommandLine') or '')
-        if re.search(r'\bremote\b', cl):
-            pid = p.get('ProcessId')
-            if type(pid) is int and pid > 0:
-                parents.add(pid)
-        else:
-            pid = p.get('ParentProcessId')
-            if type(pid) is int and pid > 0:
-                children.add(pid)
+    valid = isinstance(procs, list) and isinstance(now, (int, float)) and math.isfinite(now)
+    for p in procs if isinstance(procs, list) else []:
+        if not isinstance(p, dict):
+            valid = False
+            continue
+        pid = p.get('ProcessId')
         when = parse_when(p.get('CreationDate'))
-        uptimes.append(now - when if when is not None else -1)
+        cl = p.get('CommandLine')
+        if (type(pid) is not int or pid <= 0 or pid in own_pids
+                or when is None or not math.isfinite(when)
+                or not valid or now - when < GRACE_S
+                or not isinstance(cl, str) or not cl):
+            valid = False
+            continue
+        own_pids.add(pid)
+        if re.search(r'\bremote\b', cl):
+            parents.append((pid, when))
+        else:
+            linked = p.get('ParentProcessId')
+            if type(linked) is not int or linked <= 0 or linked == pid:
+                valid = False
+                continue
+            children.append((linked, when))
+    ops = ops if isinstance(ops, dict) else {}
     measured = ops.get('roundtrip_ms')
-    rail = 'GREEN' if (ops.get('verdict') == 'GREEN'
-                        and type(measured) is int and measured >= 0) else 'RED'
-    healthy = bool(parents & children) and bool(uptimes) and all(
-        elapsed >= GRACE_S for elapsed in uptimes) and rail == 'GREEN'
+    duration_valid = type(measured) is int and 0 <= measured <= 2**53 - 1
+    rail = 'GREEN' if ops.get('verdict') == 'GREEN' and duration_valid else 'RED'
+    # Ambiguous or equal-time pairs cannot rule out stale observations/PID reuse.
+    healthy = (valid and len(parents) == len(children) == 1
+               and parents[0][0] == children[0][0]
+               and children[0][1] > parents[0][1] and rail == 'GREEN')
     return {
         'schema': SCHEMA,
         'utc': now_utc(),
         'rail_ops_test': {'verdict': rail,
-                          'roundtrip_ms': measured if type(measured) is int and measured >= 0 else None},
+                          'roundtrip_ms': measured if duration_valid else None},
         'status': 'LIVE' if healthy else 'DEGRADED',
     }
 

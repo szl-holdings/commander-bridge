@@ -12,7 +12,7 @@ class TestProducer(unittest.TestCase):
     def rows(self):
         return [
             {'CommandLine':'remote synthetic secret path', 'CreationDate':'2026-01-01T00:00:00Z', 'ProcessId':123},
-            {'CommandLine':'synthetic worker secret path', 'CreationDate':'2026-01-01T00:00:00Z', 'ParentProcessId':123},
+            {'CommandLine':'synthetic worker secret path', 'CreationDate':'2026-01-01T00:00:01Z', 'ProcessId':456, 'ParentProcessId':123},
         ]
     def build(self, rows, ops):
         return p.build_heartbeat(rows, ops, now=p.parse_when('2026-01-01T00:20:00Z'))
@@ -37,6 +37,20 @@ class TestProducer(unittest.TestCase):
         rows=self.rows(); rows[1]['ParentProcessId']=456
         self.assertEqual(self.build(rows,{'verdict':'GREEN','roundtrip_ms':42})['status'],'DEGRADED')
         self.assertEqual(self.build(self.rows()[:1],{'verdict':'GREEN','roundtrip_ms':42})['status'],'DEGRADED')
+    def test_pid_reuse_and_ambiguous_chain(self):
+        ops={'verdict':'GREEN','roundtrip_ms':42}
+        rows=self.rows()
+        rows[0]['CreationDate']='2026-01-01T00:10:00Z'
+        rows[1]['CreationDate']='2026-01-01T00:00:01Z'
+        self.assertEqual(self.build(rows,ops)['status'],'DEGRADED')
+        for bad in (None,0,True,123):
+            rows=self.rows();rows[1]['ProcessId']=bad
+            self.assertEqual(self.build(rows,ops)['status'],'DEGRADED')
+        rows=self.rows(); rows[1]['CreationDate']=rows[0]['CreationDate']
+        self.assertEqual(self.build(rows,ops)['status'],'DEGRADED')
+        rows=self.rows(); rows.append(dict(rows[1],ProcessId=333))
+        self.assertEqual(self.build(rows,ops)['status'],'DEGRADED')
+        self.assertEqual(self.build(self.rows(),ops)['status'],'LIVE')
     def test_monotonic_roundtrip(self):
         with patch.object(p.time,'monotonic', side_effect=[10.0,10.25]), patch.object(p.subprocess,'run',return_value=Mock(returncode=0,stdout=b'1')):
             ops=p.rail_ops_test()

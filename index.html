@@ -82,6 +82,27 @@
     if (beat.status === 'LIVE' && ops.verdict === 'GREEN') badge('LIVE', 'LIVE');
     else badge('DEGRADED', 'DEGRADED');
   }
+  function parseUniqueJson(text) {
+    // JSON.parse first validates all syntax. The token scan then checks object
+    // key uniqueness in each scope, comparing decoded keys (including escapes).
+    // Only strings and structure matter, so number/literal tokens may be skipped.
+    var parsed = JSON.parse(text);
+    var tokens = text.match(/"(?:\\[\s\S]|[^"\\])*"|[{}\[\]:,]/g) || [];
+    var scopes = [];
+    for (var i = 0; i < tokens.length; i++) {
+      var token = tokens[i];
+      if (token === '{') scopes.push(new Set());
+      else if (token === '[') scopes.push(null);
+      else if (token === '}' || token === ']') scopes.pop();
+      else if (token[0] === '"' && tokens[i + 1] === ':') {
+        var keys = scopes[scopes.length - 1];
+        var key = JSON.parse(token);
+        if (!keys || keys.has(key)) throw new Error('duplicate key');
+        keys.add(key);
+      }
+    }
+    return parsed;
+  }
   async function boundedJson(response, controller) {
     if (!response.ok || !response.body || typeof response.body.getReader !== 'function') throw new Error('response');
     var reader = response.body.getReader();
@@ -97,7 +118,7 @@
         text += decoder.decode(result.value, { stream: true });
       }
       text += decoder.decode();
-      return JSON.parse(text);
+      return parseUniqueJson(text);
     } catch (error) {
       controller.abort();
       Promise.resolve(reader.cancel()).catch(function () {});

@@ -20,6 +20,15 @@ async function test(){
  for(const patch of [{utc:'2026-01-01T00:31:00Z'},{rail_ops_test:{verdict:'RED',roundtrip_ms:1}},{rail_ops_test:{verdict:'GREEN',roundtrip_ms:true}},{utc:'2026-02-30T00:29:00Z'},{schema:'szl.commander-bridge.heartbeat.v1'},{utc:'2026-01-01T00:00:00Z'},{unexpected:'synthetic'},{rail_ops_test:{verdict:'GREEN',roundtrip_ms:2,extra:'synthetic'}},{rail_ops_test:[]},{rail_ops_test:{verdict:'GREEN',roundtrip_ms:null}}]){
   const h=harness(()=>ok({...good,...patch}));await settle();assert.notEqual(h.els.badge.textContent,'LIVE');
  }
+ const rawGood=JSON.stringify(good);
+ const duplicateTop=rawGood.replace('"status":"LIVE"','"status":"DEGRADED","status":"LIVE"');
+ const duplicateNested=rawGood.replace('"verdict":"GREEN"','"verdict":"RED","verdict":"GREEN"');
+ const escapedDuplicate=rawGood.replace('"status":"LIVE"','"status":"DEGRADED","\\u0073tatus":"LIVE"');
+ for (const raw of [duplicateTop,duplicateNested,escapedDuplicate,rawGood.slice(0,-1)]) {
+  const bad=harness(()=>fromChunks([Buffer.from(raw)]));await settle();assert.notEqual(bad.els.badge.textContent,'LIVE');
+ }
+ const reordered=JSON.stringify({status:good.status,rail_ops_test:{roundtrip_ms:20,verdict:'GREEN'},utc:good.utc,schema:good.schema},null,2);
+ const spaced=harness(()=>fromChunks([Buffer.from(reordered.slice(0,8)),Buffer.from(reordered.slice(8))]));await settle();assert.equal(spaced.els.badge.textContent,'LIVE');
  const redNull=harness(()=>ok({...good, status:'DEGRADED',rail_ops_test:{verdict:'RED',roundtrip_ms:null}}));await settle();assert.equal(redNull.els.badge.textContent,'DEGRADED');
  let cancelled=false;const large=harness(()=>fromChunks([Buffer.alloc(3000,32),Buffer.alloc(1100,32)],()=>{cancelled=true;}));await settle();assert.equal(large.els.badge.textContent,'OFFLINE');assert.ok(cancelled);assert.equal(large.requests[0][1].signal.aborted,true);assert.equal(large.requests[0][1].credentials,'omit');
  let calls=0;const h=harness(()=>++calls===1?ok(good):Promise.reject(Error('synthetic')));await settle();

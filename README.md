@@ -25,11 +25,11 @@ Exactly four top-level fields:
 - `status`: `LIVE` or `DEGRADED`, a local health observation only
 - `rail_ops_test`: `verdict` (`GREEN` or `RED`) and nonnegative safe integer `roundtrip_ms` (null only for RED if unavailable)
 
-The local producer checks process parent/child relationship, process creation time outside restart grace, and local write/read/hash/exec/delete test. Unknown observations degrade. Monotonic time measures duration. A local rail test is not proof of remote reachability, live device identity or continuous service.
+The local producer requires exactly one unambiguous local parent/child pair with positive unique process IDs, an exact parent link, strictly later child creation (equal times are ambiguous), explicit-zone timestamps outside restart grace, and local write/read/hash/exec/delete test. Unknown observations degrade. Monotonic time measures duration. A local rail test is not proof of remote reachability, live device identity or continuous service.
 
 The public v2 output excludes process IDs, version, uptime, process counts, command lines, paths, device label, account information, relay and exception details. The publishing credential stays local. No unvalidated credential fallback.
 
-The client fetches heartbeat.json from [the public dataset](https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge) serially with a timeout, omits credentials, and caps decoded response input at 4096 bytes before JSON parsing, scheduling the next request 60 seconds after completion. Missing/malformed/pre-v2/fetch failures clear the display and show OFFLINE; future and over-25-minute timestamps cannot turn LIVE; a RED rail or DEGRADED producer cannot produce LIVE. The dashboard displays only heartbeat age and local rail verdict.
+The client fetches heartbeat.json from [the public dataset](https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge) serially with a timeout, omits credentials, and caps decoded response input at 4096 bytes before JSON parsing, scheduling the next request 60 seconds after completion. Duplicate decoded JSON object keys (including escaped aliases) are rejected without imposing key order or whitespace. Missing/malformed/pre-v2/fetch failures clear the display and show OFFLINE; future and over-25-minute timestamps cannot turn LIVE; a RED rail or DEGRADED producer cannot produce LIVE. The dashboard displays only heartbeat age and local rail verdict.
 
 ## Release boundary — staged consumer-first HOLD
 
