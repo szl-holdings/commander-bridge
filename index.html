@@ -14,7 +14,8 @@
   .badge { display: inline-block; padding: 4px 14px; border-radius: 4px; font-size: 13px; font-weight: bold; letter-spacing: 1px; margin-bottom: 24px; }
   .LIVE, .OK { background: #0e2f14; color: #6fdc6d; border: 1px solid #2c6e2c; }
   .DEGRADED { background: #33240a; color: #e6b84c; border: 1px solid #8a6a1e; }
-  .OFFLINE, .STALE { background: #33100f; color: #ef6f6b; border: 1px solid #8a2e2b; }
+  .STALE { background: #33100f; color: #ef6f6b; border: 1px solid #8a2e2b; }
+  .UNAVAILABLE { background: #232830; color: #b9c1cc; border: 1px solid #646c79; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
   .cell { background: #10151d; border: 1px solid #1e2631; border-radius: 6px; padding: 14px 16px; }
   .k { font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: #5a665a; margin-bottom: 6px; }
@@ -26,23 +27,45 @@
 <body>
 <div class="wrap">
   <h1>SZL commander-bridge</h1>
-  <div class="sub">desktop commander rail status (public, minimized)</div>
-  <span id="badge" class="badge OFFLINE">OFFLINE</span>
+  <div class="sub">desktop commander local rail observation (public feed requires approval)</div>
+  <span id="badge" class="badge UNAVAILABLE" role="status">UNAVAILABLE</span>
   <div id="grid" class="grid">
+    <div class="cell"><div class="k">telemetry source availability</div><div class="v" id="v_source">UNAVAILABLE</div></div>
     <div class="cell"><div class="k">heartbeat age</div><div class="v" id="v_age">n/a</div></div>
     <div class="cell"><div class="k">local rail ops test</div><div class="v" id="v_ops">n/a</div></div>
   </div>
   <div class="note">
-    Data source: public telemetry dataset
-    <a href="https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge" target="_blank" rel="noopener">SZLHOLDINGS/commander-bridge</a>.
-    A scheduled task on the device pushes a sanitized heartbeat every 15 minutes (status LIVE or DEGRADED).
-    If the heartbeat cannot be fetched, is older than 25 minutes, or reports DEGRADED, this page shows the failure state honestly.
-    This dashboard requires the minimized v2 schema. A local rail test is not proof of remote reachability. Prior telemetry history is not changed.
+    Public feed admission is configuration-gated. Historical telemetry is private and is not requested by this page.
+    FRESH or STALE describes a validated sample, not a live connection. LIVE or DEGRADED describes only a fresh local rail observation.
+    UNAVAILABLE is not an outage or a tool-call failure. Internal service SLOs use successful tool calls divided by attempted tool calls,
+    not heartbeat availability; no SLO is calculated here.
   </div>
 </div>
 <script>
 (function () {
-  var URL = 'https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge/resolve/main/heartbeat.json';
+  // Both exact source constants remain null until a separately reviewed,
+  // minimized PUBLIC destination is approved. No URL/query/storage overrides.
+  var APPROVED_PUBLIC_FEED = null;
+  var CONFIGURED_PUBLIC_FEED = null;
+  function configuredFeed() {
+    if (typeof APPROVED_PUBLIC_FEED !== 'string' || CONFIGURED_PUBLIC_FEED !== APPROVED_PUBLIC_FEED) return null;
+    try {
+      var candidate = new URL(CONFIGURED_PUBLIC_FEED);
+      // No HF endpoint exception in this successor. A direct external public
+      // destination needs separate ownership / DNS / visibility review too.
+      var host = candidate.hostname;
+      var deniedFamilies = ['huggingface.co', 'huggingface.com', 'huggingface.net',
+                            'huggingface.io', 'hf.co', 'hf.space', 'xethub.com'];
+      if (candidate.protocol !== 'https:' || candidate.href !== CONFIGURED_PUBLIC_FEED
+          || candidate.username || candidate.password || candidate.search || candidate.hash
+          || CONFIGURED_PUBLIC_FEED.includes('?') || CONFIGURED_PUBLIC_FEED.includes('#')
+          || candidate.port || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/.test(host)
+          || deniedFamilies.some(function (family) { return host === family || host.endsWith('.' + family); })
+          || !/^\/(?:[A-Za-z0-9._~-]+\/)*heartbeat\.json$/.test(candidate.pathname)
+          || /(?:^|\/)szlholdings\/commander-bridge(?:\/|$)/i.test(candidate.pathname)) return null;
+      return candidate.href;
+    } catch (_) { return null; }
+  }
   function set(id, val) { var el = document.getElementById(id); if (el) el.textContent = val; }
   function fmtAge(s) {
     if (s < 90) return s + ' s';
@@ -55,7 +78,7 @@
     b.textContent = label;
   }
   function clear(cls, label) {
-    set('v_age', 'n/a'); set('v_ops', 'n/a'); badge(cls, label);
+    set('v_source', 'UNAVAILABLE'); set('v_age', 'n/a'); set('v_ops', 'n/a'); badge(cls, label);
   }
   function exactRecord(value, keys) {
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return false;
@@ -65,18 +88,25 @@
     });
   }
   function render(beat) {
-    clear('OFFLINE', 'OFFLINE');
+    clear('UNAVAILABLE', 'UNAVAILABLE');
     if (!exactRecord(beat, ['schema', 'utc', 'status', 'rail_ops_test']) || beat.schema !== 'szl.commander-bridge.heartbeat.v2'
         || typeof beat.utc !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(beat.utc)) return;
     var t = Date.parse(beat.utc);
     if (!Number.isFinite(t) || new Date(t).toISOString() !== beat.utc.replace('Z', '.000Z')) return;
     var elapsed = Date.now() - t;
-    if (elapsed < 0 || elapsed > 1500000) { clear('STALE', 'STALE'); return; }
+    if (elapsed < 0) return;
     var ops = beat.rail_ops_test;
     if (!exactRecord(ops, ['verdict', 'roundtrip_ms']) || !['GREEN', 'RED'].includes(ops.verdict)
         || !(Number.isSafeInteger(ops.roundtrip_ms) && ops.roundtrip_ms >= 0
              || (ops.verdict === 'RED' && ops.roundtrip_ms === null))
-        || !['LIVE', 'DEGRADED'].includes(beat.status)) return;
+        || !['LIVE', 'DEGRADED'].includes(beat.status)
+        || (beat.status === 'LIVE' && ops.verdict !== 'GREEN')) return;
+    if (elapsed > 1500000) {
+      set('v_source', 'STALE');
+      set('v_age', fmtAge(Math.floor(elapsed / 1000)) + ' ago');
+      return;
+    }
+    set('v_source', 'FRESH');
     set('v_age', fmtAge(Math.floor(elapsed / 1000)) + ' ago');
     set('v_ops', ops.verdict);
     if (beat.status === 'LIVE' && ops.verdict === 'GREEN') badge('LIVE', 'LIVE');
@@ -103,8 +133,10 @@
     }
     return parsed;
   }
-  async function boundedJson(response, controller) {
-    if (!response.ok || !response.body || typeof response.body.getReader !== 'function') throw new Error('response');
+  async function boundedJson(response, controller, feed) {
+    if (response.url !== feed || response.redirected !== false || !response.ok
+        || (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() !== 'application/json'
+        || !response.body || typeof response.body.getReader !== 'function') throw new Error('response');
     var reader = response.body.getReader();
     var decoder = new TextDecoder('utf-8', { fatal: true });
     var total = 0, text = '';
@@ -128,16 +160,19 @@
     }
   }
   function tick() {
+    var feed = configuredFeed();
+    clear('UNAVAILABLE', 'UNAVAILABLE');
+    if (!feed) return;
     var controller = new AbortController();
     var timer;
     var deadline = new Promise(function (_, reject) {
       timer = setTimeout(function () { controller.abort(); reject(new Error('timeout')); }, 15000);
     });
     var request = Promise.resolve().then(function () {
-      return fetch(URL + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', signal: controller.signal });
-    }).then(function (r) { return boundedJson(r, controller); });
+      return fetch(feed, { cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal });
+    }).then(function (r) { return boundedJson(r, controller, feed); });
     Promise.race([request, deadline]).then(render)
-      .catch(function () { clear('OFFLINE', 'OFFLINE'); })
+      .catch(function () { clear('UNAVAILABLE', 'UNAVAILABLE'); })
       .finally(function () { clearTimeout(timer); setTimeout(tick, 60000); });
   }
   tick();
