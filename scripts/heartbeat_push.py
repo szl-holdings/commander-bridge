@@ -3,7 +3,7 @@ import subprocess, json, re, time, urllib.request, urllib.error, datetime, hashl
 LOG = 'C:/SZL/commander-bridge/heartbeat.log'
 TOKF = 'C:/SZL/secrets/.ht'
 PS = 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-SCHEMA = 'szl.commander-bridge.heartbeat.v1'
+SCHEMA = 'szl.commander-bridge.heartbeat.v2'
 RELAY = 'https://mcp.desktopcommander.app'
 DATASET = 'SZLHOLDINGS/commander-bridge'
 GRACE_S = 180
@@ -23,22 +23,21 @@ def log(msg):
         pass
 
 def parse_when(raw):
-    if not raw:
+    """Accept explicit-zone Windows JSON, DMTF or ISO timestamps only."""
+    if not isinstance(raw, str):
         return None
-    s = str(raw)
-    m = re.search(r'\/Date\((\d+)',г)
-    if m:
-        return int(m.group(1)) / 1000.0
-    if re.match(r'^\\d{14}'r, s):
-        try:
-             return datetime.datetime(int(s[0:4]), int(s[4:6]), int(s[6:8]), int(s[8:10]),
-                                     int(s[10:12]), int(s[12:14]), tzinfo=datetime.timezone.utc).timestamp()
-        except Exception:
-            return None
     try:
-        dt = datetime.datetime.strptime(s[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S')
-        return dt.replace(tzinfo=datetime.timezone.utc).timestamp()
-    except Exception:
+        m = re.fullmatch(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/", raw)
+        if m:
+            return int(m.group(1)) / 1000.0
+        m = re.fullmatch(r"(\d{14})\.(\d{6})([+-]\d{3})", raw)
+        if m:
+            dt = datetime.datetime.strptime(m[1] + m[2], "%Y%m%d%H%M%S%f")
+            return dt.replace(tzinfo=datetime.timezone(
+                datetime.timedelta(minutes=int(m[3])))).timestamp()
+        dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt.timestamp() if dt.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -46,7 +45,7 @@ def service_procs():
     ps = ("Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | "
           "Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress")
     r = subprocess.run([PS, '-NoProfile', '-Command', ps], capture_output=True, timeout=90)
-    if not r.stdout or not r.stdout.strip():
+    if r.returncode != 0 or not r.stdout or not r.stdout.strip():
         return []
     try:
         procs = json.loads(r.stdout.decode('utf-8', 'replace'))
@@ -62,15 +61,8 @@ def service_procs():
     return out
 
 
-def resolve_pkg(cl):
-    m = re.search(r'([A-Za-z]:\\[^"\r\n]*?)\\node_modules\\@wonderwhy-er\\desktop-commander\\', cl)
-    if not m:
-        return None
-    return m.group(1) + '\\node_modules\\@wonderwhy-er\\desktop-commander\\package.json'
-
-
 def rail_ops_test():
-    started = time.time()
+    started = time.monotonic()
     d = None
     try:
         d = tempfile.mkdtemp(prefix='szl-rail-')
@@ -86,17 +78,20 @@ def rail_ops_test():
         os.remove(p)
         gone = not os.path.exists(p)
         verdict = 'GREEN' if (digest_ok and exec_ok and gone) else 'RED'
-        return {'utc': now_utc(), 'verdict': verdict, 'roundtrip_ms': int((time.time() - started) + 1000),
+        return {'utc': now_utc(), 'verdict': verdict, 'roundtrip_ms': max(0, int((time.monotonic() - started) * 1000)),
                 'tests': 'write+read+sha256+exec+delete roundtrip on the local rail'}
     except Exception as ex:
-        return {'utc': now_utc(), 'verdict': 'RED', 'roundtrip_ms': int((time.time() - started) + 1000),
+        return {'utc': now_utc(), 'verdict': 'RED', 'roundtrip_ms': max(0, int((time.monotonic() - started) * 1000)),
                 'tests': 'write+read+sha256+exec+delete roundtrip on the local rail',
                 'error': type(ex).__name__}
     finally:
         if d:
             try:
+                candidate = os.path.join(d, 'probe.bin')
+                if os.path.exists(candidate):
+                    os.remove(candidate)
                 os.rmdir(d)
-            except Exception:
+            except OSError:
                 pass
 
 
@@ -135,7 +130,7 @@ def pick_token():
             break
         if whoami_ok(t):
             return t, i, True
-    return cands[0], 0, False
+    return None, None, False
 
 
 def push(tok, content, attempts=3):
@@ -159,59 +154,49 @@ def push(tok, content, attempts=3):
     raise last
 
 
-def main():
-    procs = service_procs()
-    child = None
-    parent = None
+def build_heartbeat(procs, ops, *, now=None):
+    """Public v2 is an allowlist, not a projection of process details."""
+    parents, children = set(), set()
+    uptimes = []
+    now = time.time() if now is None else now
     for p in procs:
         cl = str(p.get('CommandLine') or '')
         if re.search(r'\bremote\b', cl):
-            parent = p
+            pid = p.get('ProcessId')
+            if type(pid) is int and pid > 0:
+                parents.add(pid)
         else:
-            child = p
-    target = child or parent
-    uptime = None
-    main_pid = None
-    version = None
-    if target:
-        main_pid = target.get('ProcessId')
-        when = parse_when(target.get('CreationDate'))
-        if when:
-            uptime = max(0, int(time.time() - when))
-        pkg = resolve_pkg(str(target.get('CommandLine') or ''))
-        if pkg:
-            try:
-                version = json.load(open(pkg)).get('version')
-            except Exception:
-                version = None
-    if not version:
-        version = 'unknown'
-
-    healthy = bool(child and parent)
-    restarting = bool(uptime is not None and uptime < GRACE_S)
-    beat = {
+            pid = p.get('ParentProcessId')
+            if type(pid) is int and pid > 0:
+                children.add(pid)
+        when = parse_when(p.get('CreationDate'))
+        uptimes.append(now - when if when is not None else -1)
+    measured = ops.get('roundtrip_ms')
+    rail = 'GREEN' if (ops.get('verdict') == 'GREEN'
+                        and type(measured) is int and measured >= 0) else 'RED'
+    healthy = bool(parents & children) and bool(uptimes) and all(
+        elapsed >= GRACE_S for elapsed in uptimes) and rail == 'GREEN'
+    return {
         'schema': SCHEMA,
         'utc': now_utc(),
-        'commander': {
-            'version': version,
-            'mode': 'remote',
-            'proc_count': len(procs),
-            'main_pid': main_pid,
-            'uptime_s': uptime,
-            'restarting': restarting,
-            'parent_pid': parent.get('ProcessId') if parent else None,
-        },
-        'relay': RELAY,
-        'rail_ops_test': rail_ops_test(),
+        'rail_ops_test': {'verdict': rail,
+                          'roundtrip_ms': measured if type(measured) is int and measured >= 0 else None},
         'status': 'LIVE' if healthy else 'DEGRADED',
     }
+
+
+def main():
+    try:
+        procs = service_procs()
+    except Exception:
+        procs = []
+    beat = build_heartbeat(procs, rail_ops_test())
+
     content = json.dumps(beat, indent=1)
 
     tok, idx, validated = pick_token()
-    if not validated and tok:
-        log('token validation unavailable; pushing with candidate 0 status=%s' % beat['status'])
-    if not tok:
-        log('no token candidates found status=%s' % beat['status'])
+    if not tok or not validated:
+        log('no validated token status=%s' % beat['status'])
         print('PUSH_FAIL')
         print(json.dumps(beat))
         return 1
@@ -223,9 +208,8 @@ def main():
         print(json.dumps(beat))
         return 1
     ok = resp.get('success') is True
-    log('push ok=%s tok=%d commit=%s svc=%d status=%s uptime_s=%s ops=%s restarting=%s' % (
-        ok, idx, str(resp.get('commitOid', ''))[:12], len(procs), beat['status'], uptime,
-        beat['rail_ops_test']['verdict'], restarting))
+    log('push ok=%s status=%s ops=%s' % (
+        ok, beat['status'], beat['rail_ops_test']['verdict']))
     print('PUSH_OK' if ok else 'PUSH_FAIL')
     print(json.dumps(beat))
     return 0 if ok else 1
