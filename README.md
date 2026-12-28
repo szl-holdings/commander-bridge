@@ -10,47 +10,48 @@ pinned: false
 
 # commander-bridge
 
-Public telemetry bridge for the SZL Desktop Commander rail (fleet device BETTERWITHAGE).
+Source mirror of the SZLHOLDINGS/commander-bridge static Space and local heartbeat publisher. The source v2 contract below is **deployment HOLD** until independently approved and verified.
 
 ## Scope and data boundary
 
-The published heartbeat is limited to schema version, UTC timestamp, commander version, mode, process count, main pid, parent pid, uptime seconds, restarting flag, relay URL, rail ops test result, and status. It excludes secrets, tokens, command lines, file paths, account emails, and stable device identifiers. Whether the repository is non-clinical or has a patient-data or PHI boundary is UNKNOWN because the excerpt does not state one.
+This source processes local operational heartbeat observations only; no patient, clinical, or PHI input is part of the proposed v2 contract. The legacy dataset is private; historical data has not been inspected or qualified.
 
-## What this Space shows
+## Public heartbeat contract (v2)
 
-Live health of the estate Desktop Commander rail, running on fleet device BETTERWITHAGE in remote mode through the official relay (mcp.desktopcommander.app). The commander version is not pinned in this card; it is measured from the running installation on every heartbeat (0.3.9 alpha as of 2026-12-22; 0.3.6 as of 2026-12-16). The dashboard fetches a sanitized heartbeat from the public dataset [SZLHOLDINGS/commander-bridge](https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge) every 60 seconds and displays version, uptime, process count, main pid, heartbeat age, and the rail ops test verdict.
+Exactly four top-level fields:
 
-## Architecture
+- `schema`: `szl.commander-bridge.heartbeat.v2`
+- `utc`: canonical UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`)
+- `status`: `LIVE` or `DEGRADED`, a local health observation only
+- `rail_ops_test`: `verdict` (`GREEN` or `RED`) and nonnegative safe integer `roundtrip_ms` (null only for RED if unavailable)
 
-- **Back end**: Windows scheduled task SZLCommanderHeartbeat (every 15 minutes) runs scripts/heartbeat_push.py on the device (vendored in this repo; the HF token is read from a device-local file at runtime and is never committed). It reads commander process state via CIM, builds a sanitized heartbeat (schema szl.commander-bridge.heartbeat.v1, status LIVE or DEGRADED), re-measures a write+read+sha256+exec+delete roundtrip on the local rail on every push, and pushes the heartbeat to the public dataset via the HF commit API. Every beat is also appended to a local log on the device.
-- **Front end**: this Space. Client-only static HTML, no server, no build step. Fetches heartbeat.json from the public dataset and renders it.
+The local producer requires exactly one unambiguous local parent/child pair with positive unique process IDs, an exact parent link, strictly later child creation (equal times are ambiguous), explicit-zone timestamps outside restart grace, and local write/read/hash/exec/delete test. Unknown observations degrade. Monotonic time measures duration. A local rail test is not proof of remote reachability, live device identity or continuous service.
 
-## Fail-closed behavior
+The proposed minimized v2 output excludes process IDs, version, uptime, process counts, command lines, paths, device label, account information, relay and exception details. The publishing credential stays local. No unvalidated credential fallback.
 
-- OFFLINE if the heartbeat cannot be fetched.
-- STALE if the heartbeat is older than 25 minutes (beats every 15, with slack).
-- DEGRADED if the device reports the commander process chain is not healthy.
-- No fabricated states, ever.
+No approved public v2 telemetry destination is configured. The dashboard's exact approved and configured source pins are both null; it performs no fetch or retries in that condition. The private legacy dataset is not a public feed and is never requested by this client. Any future minimized public destination requires separate owner/release approval and exact source pins; no query-string, storage or runtime URL overrides. The client permits only a canonical external HTTPS heartbeat URL matching both source pins. HF host families (including huggingface.co, hf.co, hf.space and their subdomains) and legacy dataset paths are blocked without exceptions; trailing-dot hosts, IP literals, nondefault ports, repeated slashes and escaped/nonliteral path segments are rejected. Credentials and referrer are omitted, redirects rejected, and response URL and JSON media type validated. This URL guard is not a DNS/ownership/visibility proof: any future external destination also requires separate review of aliases, ownership and authorization. Bounded streaming, duplicate decoded key rejection, 15-second timeout and serial polls (60 seconds after completion) are retained.
 
-## Sanitization
+A missing/unreadable, invalid, contradictory, future-dated or unavailable heartbeat clears local verdict and displays UNAVAILABLE, not OFFLINE. Only a strict bounded v2 sample can establish FRESH or STALE (over 25 minutes). STALE never establishes a current LIVE/DEGRADED local verdict. A fresh valid observation may display LIVE (GREEN rail only) or DEGRADED. Source availability is not the internal service SLO: successful tool calls divided by attempts requires separate measured event evidence. This page reports neither success rate nor remote reachability.
 
-The heartbeat publishes only: schema version, UTC timestamp, commander version, mode, process count, main pid, parent pid, uptime seconds, restarting flag, relay URL, rail ops test result, and status. No secrets, tokens, command lines, file paths, account emails, or stable device identifiers are published. The rail device id was removed from the published heartbeat on 2026-12-14 (correlatable exposure without added signal); the publisher no longer emits it and the consumer renders it absent.
+## Release boundary — staged consumer-first HOLD
 
-## Ops provenance
+1. Keep source changes reviewed and synthetic CI green. Confirm exact source, intended authorized runtime, topology and publisher ownership separately.
+2. Consumer-first rollout only under separately approved release control: unavailable and old v1 observations remain UNAVAILABLE, not interpreted as v2. Do not configure a public feed unless the separate destination approval and source/runtime parity are verified.
+3. Separately qualify and roll out the v2 producer on an approved host; verify v2 payload allowlist, source/runtime parity, actual publisher result and browser behavior.
+4. Preserve rollback; never fall back to interpreting stale or malformed v1 as LIVE.
 
-The relay path was verified end-to-end on 2026-12-09: write + read + exec (SHA256 hash) + delete roundtrip, all green, exit 0. Ledger: LAP108H. Heartbeat field semantics were corrected on 2026-12-13: process counting previously included transient shells that merely mentioned the install path, the version was read from an unrelated cached install, and the rail ops verdict was a fixed 2026-12-09 literal; each is now measured per run. Re-verified seat-side on 2026-12-16 through the dc_e8b5 relay: device betterwithage online (app 0.3.6), get_config OK (win32, node 24.19.0, python 3.12.10), directory read OK, exec OK (exit 0), heartbeat LIVE with rail ops test GREEN. Re-verified seat-side on 2026-12-22 via the dc_e8b5 relay: device betterwithage online (app 0.3.9, alpha track; latest stable release v0.3.7), exec OK (exit 0), heartbeat LIVE / rail ops GREEN at 2026-12-22T02:28:56Z.
+No deployment or publishing is authorized by this source, README, or CI. Private legacy history remains unchanged and may contain earlier operational information; any remediation or publication requires a separate decision.
 
-## Source
+## Limitations
 
-This repository is the source mirror of HF Space SZLHOLDINGS/commander-bridge (estate GitHub/HF alignment 2026-12-13). The dataset card at https://huggingface.co/datasets/SZLHOLDINGS/commander-bridge documents the telemetry schema and field semantics.
+This static client is designed for periodic local observations; source is unavailable by default. It is not a remote session, live connectivity test, independently attested health proof, or deployment qualification. Production browser, Windows collector and publisher behavior remain unverified.
 
----
-Governance: SZL Holdings estate asset, provenance-governed (measured truth doctrine).
+## Synthetic contract tests
 
-## What this is NOT
+```sh
+python -B tests/test_heartbeat.py
+python -B -O tests/test_heartbeat.py
+node tests/test_dashboard.js
+```
 
-- It is not a direct front-end connection to the device; the static Space fetches heartbeat.json from the public SZLHOLDINGS/commander-bridge dataset.
-- It is not a continuous heartbeat feed; the device task runs every 15 minutes, the dashboard fetches every 60 seconds, and heartbeats older than 25 minutes are STALE.
-- It is not a server-backed or built application; the Space is client-only static HTML with no server and no build step.
-- It is not a publisher of secrets, tokens, command lines, file paths, account emails, or stable device identifiers.
-- It does not fabricate health states; fetch failure produces OFFLINE, and an unhealthy commander process chain produces DEGRADED.
+Fixtures only: Python mocks local subprocess/publisher, Node VM mocks fetch/DOM/timers. No real telemetry or token reads, provider network or release. Successful CI establishes source behavior only, not Windows PowerShell, browser or remote runtime admission.
